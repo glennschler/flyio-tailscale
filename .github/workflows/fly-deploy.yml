@@ -5,7 +5,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: '0 4 * * 1' # Every Monday at 04:00 UTC
+    - cron: '0 4 * * *' # Check daily at 04:00 UTC
   workflow_dispatch:
 
 concurrency:
@@ -16,14 +16,48 @@ jobs:
   deploy:
     name: Build and Deploy
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
+      - name: Check if 21 days have passed since last real deploy
+        id: gate
+        if: github.event_name == 'schedule'
+        env:
+          LAST_DEPLOY_EPOCH: ${{ vars.LAST_DEPLOY_EPOCH }}
+        run: |
+          if [ -z "$LAST_DEPLOY_EPOCH" ]; then
+            echo "No previous deploy recorded; deploying now."
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NOW_EPOCH=$(date +%s)
+          DAYS=$(( (NOW_EPOCH - LAST_DEPLOY_EPOCH) / 86400 ))
+          echo "Days since last real deploy: $DAYS"
+          if [ "$DAYS" -ge 21 ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out repository
+        if: github.event_name != 'schedule' || steps.gate.outputs.should_deploy == 'true'
         uses: actions/checkout@v7
 
       - name: Setup flyctl
+        if: github.event_name != 'schedule' || steps.gate.outputs.should_deploy == 'true'
         uses: superfly/flyctl-actions/setup-flyctl@master
 
       - name: Deploy to all regions
+        if: github.event_name != 'schedule' || steps.gate.outputs.should_deploy == 'true'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: flyctl deploy --remote-only --no-cache --ha=false
+
+      - name: Record last real deploy timestamp
+        if: github.event_name != 'schedule' || steps.gate.outputs.should_deploy == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.VARS_TOKEN }}
+        run: |
+          NOW_EPOCH=$(date +%s)
+          gh variable set LAST_DEPLOY_EPOCH --body "$NOW_EPOCH" --repo "$GITHUB_REPOSITORY"
