@@ -4,7 +4,11 @@ set -eu
 TAILSCALE_STATE_DIR="/var/lib/tailscale"
 TAILSCALE_SOCKET="/var/run/tailscale/tailscaled.sock"
 
-: "${TAILSCALE_AUTHKEY:?Set TAILSCALE_AUTHKEY as a Fly secret}"
+REGION_UPPER=$(printf '%s' "${FLY_REGION:-}" | tr '[:lower:]' '[:upper:]')
+eval "REGION_KEY=\${TAILSCALE_AUTHKEY_${REGION_UPPER}:-}"
+TAILSCALE_AUTHKEY="${REGION_KEY:-${TAILSCALE_AUTHKEY:-}}"
+: "${TAILSCALE_AUTHKEY:?Set TAILSCALE_AUTHKEY_${REGION_UPPER} or TAILSCALE_AUTHKEY as a Fly secret}"
+
 TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION:-exit}}"
 
 mkdir -p "${TAILSCALE_STATE_DIR}" /var/run/tailscale
