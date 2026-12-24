@@ -8,9 +8,6 @@ primary_region = 'fra'
 
 [build]
   dockerfile = "Dockerfile.fly"
-[[mounts]]
-  source = 'data'
-  destination = '/var/lib/tailscale'
 
 [[vm]]
   memory = '256mb'

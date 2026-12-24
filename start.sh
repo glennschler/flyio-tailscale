@@ -5,7 +5,7 @@ TAILSCALE_STATE_DIR="/var/lib/tailscale"
 TAILSCALE_SOCKET="/var/run/tailscale/tailscaled.sock"
 
 : "${TAILSCALE_AUTHKEY:?Set TAILSCALE_AUTHKEY as a Fly secret}"
-TS_HOSTNAME="${TS_HOSTNAME:-fly-exit-node}"
+TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION:-exit}}"
 
 mkdir -p "${TAILSCALE_STATE_DIR}" /var/run/tailscale
 
@@ -13,7 +13,7 @@ sysctl -w net.ipv4.ip_forward=1
 sysctl -w net.ipv6.conf.all.forwarding=1
 
 /app/tailscaled \
-  --state="${TAILSCALE_STATE_DIR}/tailscaled.state" \
+  --state=mem: \
   --socket="${TAILSCALE_SOCKET}" &
 tailscaled_pid=$!
 
