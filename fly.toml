@@ -4,7 +4,7 @@
 #
 
 app = 'tailscale-01'
-primary_region = 'ams'
+primary_region = 'fra'
 
 [build]
   dockerfile = "Dockerfile.fly"
