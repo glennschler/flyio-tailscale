@@ -65,6 +65,10 @@ The workflow [.github/workflows/staggered-update.yml](.github/workflows/staggere
 
 ### Setup
 
+If the [GitHub CLI (`gh`)](https://cli.github.com/) is installed and authenticated (`gh auth login`), `./deploy.sh` offers to configure `FLY_API_TOKEN`, `FLY_REGIONS`, and `FLY_APP_NAME` automatically after deploying a new app—confirming the detected repository first and prompting before overwriting any existing secret or differing variable.
+
+To set them manually instead:
+
 1. Create a Fly.io deploy token for your app:
 
    ```bash

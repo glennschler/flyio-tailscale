@@ -176,12 +176,17 @@ else
   echo "No machine found in region '$STOP_REGION' for app '$APP'."
 fi
 
-if [ "$NEW_APP" = "true" ]; then
-  echo ""
-  echo "================================================================"
-  echo "New Fly.io app '$APP' created and deployed!"
-  echo "  Active regions:        $R1, $R2"
-  echo "  Cold standby backup:   $R3 (stopped, restart=no)"
+confirm_yes_no() {
+  local prompt="$1"
+  local reply=""
+  read -r -p "$prompt [y/N]: " reply
+  case "$reply" in
+    [yY]|[yY][eE][sS]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+print_manual_github_instructions() {
   echo ""
   echo "Create a deploy token for GitHub Actions:"
   echo "  fly tokens create deploy -a $APP"
@@ -190,5 +195,115 @@ if [ "$NEW_APP" = "true" ]; then
   echo "  Secret:   FLY_API_TOKEN"
   echo "  Variable: FLY_REGIONS=$R1,$R2,$R3"
   echo "  Variable: FLY_APP_NAME=$APP  (optional if keeping 'app =' out of fly.toml)"
+}
+
+set_gh_variable() {
+  local repo="$1"
+  local name="$2"
+  local new_val="$3"
+  local existing_vars_json="$4"
+  local exists=""
+  local current_val=""
+
+  exists=$(printf '%s' "$existing_vars_json" | jq -r --arg n "$name" 'any(.[]; .name == $n)')
+  if [ "$exists" = "true" ]; then
+    current_val=$(printf '%s' "$existing_vars_json" | jq -r --arg n "$name" '(.[] | select(.name == $n) | .value) // ""')
+    if [ "$current_val" = "$new_val" ]; then
+      echo "Variable '$name' on '$repo' is already '$new_val'; skipping."
+      return 0
+    fi
+    echo "Warning: Variable '$name' already exists on '$repo' (current: '$current_val', new: '$new_val')."
+    if ! confirm_yes_no "Overwrite variable '$name' with '$new_val'?"; then
+      echo "Skipping variable '$name'."
+      return 0
+    fi
+  fi
+
+  if gh variable set "$name" --body "$new_val" -R "$repo"; then
+    echo "Saved GitHub Actions variable '$name=$new_val' on '$repo'."
+  else
+    echo "Warning: Failed to set variable '$name' on '$repo'." >&2
+  fi
+}
+
+configure_github_actions() {
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "GitHub CLI ('gh') not found; skipping automatic GitHub Actions setup."
+    print_manual_github_instructions
+    return 0
+  fi
+
+  if ! gh auth status >/dev/null 2>&1; then
+    echo "GitHub CLI ('gh') is not authenticated (run 'gh auth login'); skipping automatic GitHub Actions setup."
+    print_manual_github_instructions
+    return 0
+  fi
+
+  local gh_repo=""
+  gh_repo=$(gh repo view --json nameWithOwner -q '.nameWithOwner' 2>/dev/null || true)
+  if [ -z "$gh_repo" ]; then
+    echo "Could not detect a GitHub repository for this directory; skipping automatic GitHub Actions setup."
+    print_manual_github_instructions
+    return 0
+  fi
+
+  echo ""
+  echo "Detected GitHub repository: $gh_repo"
+  if ! confirm_yes_no "Configure GitHub Actions secret & variables on '$gh_repo'?"; then
+    echo "Skipping GitHub Actions configuration."
+    print_manual_github_instructions
+    return 0
+  fi
+
+  local existing_secrets_json=""
+  if existing_secrets_json=$(gh secret list -a actions --json name -R "$gh_repo" 2>/dev/null); then
+    local token_exists=""
+    local should_set_token=true
+    token_exists=$(printf '%s' "$existing_secrets_json" | jq -r 'any(.[]; .name == "FLY_API_TOKEN")')
+    if [ "$token_exists" = "true" ]; then
+      echo "Warning: Secret 'FLY_API_TOKEN' already exists on '$gh_repo' (it may belong to a previous app)."
+      if ! confirm_yes_no "Overwrite secret 'FLY_API_TOKEN' with a new deploy token for '$APP'?"; then
+        echo "Skipping secret 'FLY_API_TOKEN'."
+        should_set_token=false
+      fi
+    fi
+
+    if [ "$should_set_token" = "true" ]; then
+      local fly_token=""
+      if fly_token=$(fly tokens create deploy -a "$APP") && [ -n "$fly_token" ]; then
+        if printf '%s' "$fly_token" | gh secret set FLY_API_TOKEN -a actions -R "$gh_repo"; then
+          echo "Saved GitHub Actions secret 'FLY_API_TOKEN' on '$gh_repo'."
+        else
+          echo "Warning: Failed to save secret 'FLY_API_TOKEN' on '$gh_repo'." >&2
+        fi
+      else
+        echo "Warning: Failed to create deploy token for '$APP'; 'FLY_API_TOKEN' was not modified." >&2
+      fi
+      unset fly_token
+    fi
+  else
+    echo "Warning: Could not list Actions secrets on '$gh_repo'; skipping 'FLY_API_TOKEN'." >&2
+    echo "  Manual command: fly tokens create deploy -a $APP | gh secret set FLY_API_TOKEN -a actions -R $gh_repo"
+  fi
+
+  local existing_vars_json=""
+  if existing_vars_json=$(gh variable list --json name,value -R "$gh_repo" 2>/dev/null); then
+    set_gh_variable "$gh_repo" "FLY_REGIONS" "$R1,$R2,$R3" "$existing_vars_json"
+    set_gh_variable "$gh_repo" "FLY_APP_NAME" "$APP" "$existing_vars_json"
+  else
+    echo "Warning: Could not list Actions variables on '$gh_repo'; skipping 'FLY_REGIONS' and 'FLY_APP_NAME'." >&2
+    echo "  Manual commands:"
+    echo "    gh variable set FLY_REGIONS --body \"$R1,$R2,$R3\" -R $gh_repo"
+    echo "    gh variable set FLY_APP_NAME --body \"$APP\" -R $gh_repo"
+  fi
+}
+
+if [ "$NEW_APP" = "true" ]; then
+  echo ""
+  echo "================================================================"
+  echo "New Fly.io app '$APP' created and deployed!"
+  echo "  Active regions:        $R1, $R2"
+  echo "  Cold standby backup:   $R3 (stopped, restart=no)"
+  configure_github_actions
   echo "================================================================"
 fi
