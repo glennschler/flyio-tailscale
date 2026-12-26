@@ -3,7 +3,6 @@
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
 
-app = 'tailscale-01'
 primary_region = 'fra'
 
 [build]

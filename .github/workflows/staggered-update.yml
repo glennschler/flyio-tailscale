@@ -13,23 +13,45 @@ concurrency:
 jobs:
   update-region:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      APP_NAME: tailscale-01
 
     steps:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Check staggered 21-day slot and update matching machine
+      - name: Resolve APP_NAME
+        id: resolve-app
+        env:
+          VAR_APP_NAME: ${{ vars.FLY_APP_NAME }}
+          FALLBACK_APP_NAME: tailscale-01
         run: |
-          DAY_OF_YEAR=$(date -u +%j | sed 's/^0*//')
-          SLOT=$((DAY_OF_YEAR % 21))
+          APP_NAME=""
+          if [ -f fly.toml ]; then
+            APP_NAME=$(grep -E '^[[:space:]]*app[[:space:]]*=' fly.toml | head -n1 | sed -E "s/.*=[[:space:]]*['\"]?([^'\"[:space:]]*).*/\1/" || true)
+          fi
+          if [ -z "$APP_NAME" ] || [ "$APP_NAME" = "CHANGE_ME" ]; then
+            APP_NAME="${VAR_APP_NAME:-}"
+          fi
+          if [ -z "$APP_NAME" ]; then
+            APP_NAME="$FALLBACK_APP_NAME"
+          fi
+          echo "Resolved APP_NAME=$APP_NAME"
+          echo "app_name=$APP_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Check staggered 21-day slot and update matching machine
+        env:
+          APP_NAME: ${{ steps.resolve-app.outputs.app_name }}
+        run: |
+          DAYS_SINCE_EPOCH=$(( $(date -u +%s) / 86400 ))
+          SLOT=$((DAYS_SINCE_EPOCH % 21))
 
           case "$SLOT" in
-            4)  TARGET_REGION="fra" ;;
-            11)  TARGET_REGION="lhr" ;;
-            18) TARGET_REGION="iad" ;;
+            3)  TARGET_REGION="fra" ;;
+            10) TARGET_REGION="lhr" ;;
+            17) TARGET_REGION="iad" ;;
             *)  echo "Slot $SLOT: No region scheduled today."; exit 0 ;;
           esac
 
