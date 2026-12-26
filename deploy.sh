@@ -186,7 +186,18 @@ confirm_yes_no() {
   esac
 }
 
+get_tomorrow_utc_date() {
+  local tomorrow_epoch=$(( $(date -u +%s) + 86400 ))
+  if date -u -r "$tomorrow_epoch" +%Y-%m-%d >/dev/null 2>&1; then
+    date -u -r "$tomorrow_epoch" +%Y-%m-%d
+  else
+    date -u -d "@$tomorrow_epoch" +%Y-%m-%d
+  fi
+}
+
 print_manual_github_instructions() {
+  local first_update_date=""
+  first_update_date=$(get_tomorrow_utc_date)
   echo ""
   echo "Create a deploy token for GitHub Actions:"
   echo "  fly tokens create deploy -a $APP"
@@ -194,6 +205,7 @@ print_manual_github_instructions() {
   echo "Save in GitHub Settings → Secrets and variables → Actions:"
   echo "  Secret:   FLY_API_TOKEN"
   echo "  Variable: FLY_REGIONS=$R1,$R2,$R3"
+  echo "  Variable: FLY_FIRST_UPDATE_DATE=$first_update_date  (starts 21-day rotation tomorrow UTC)"
   echo "  Variable: FLY_APP_NAME=$APP  (optional if keeping 'app =' out of fly.toml)"
 }
 
@@ -286,14 +298,18 @@ configure_github_actions() {
     echo "  Manual command: fly tokens create deploy -a $APP | gh secret set FLY_API_TOKEN -a actions -R $gh_repo"
   fi
 
+  local first_update_date=""
+  first_update_date=$(get_tomorrow_utc_date)
   local existing_vars_json=""
   if existing_vars_json=$(gh variable list --json name,value -R "$gh_repo" 2>/dev/null); then
     set_gh_variable "$gh_repo" "FLY_REGIONS" "$R1,$R2,$R3" "$existing_vars_json"
+    set_gh_variable "$gh_repo" "FLY_FIRST_UPDATE_DATE" "$first_update_date" "$existing_vars_json"
     set_gh_variable "$gh_repo" "FLY_APP_NAME" "$APP" "$existing_vars_json"
   else
-    echo "Warning: Could not list Actions variables on '$gh_repo'; skipping 'FLY_REGIONS' and 'FLY_APP_NAME'." >&2
+    echo "Warning: Could not list Actions variables on '$gh_repo'; skipping GitHub Actions variables." >&2
     echo "  Manual commands:"
     echo "    gh variable set FLY_REGIONS --body \"$R1,$R2,$R3\" -R $gh_repo"
+    echo "    gh variable set FLY_FIRST_UPDATE_DATE --body \"$first_update_date\" -R $gh_repo"
     echo "    gh variable set FLY_APP_NAME --body \"$APP\" -R $gh_repo"
   fi
 }

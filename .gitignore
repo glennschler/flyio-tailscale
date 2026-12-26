@@ -1,0 +1,13 @@
+# Local secrets and environment files
+.env
+.env.*
+.dev.vars
+
+# Temp / backup files (e.g., sed -i.bak)
+*.bak
+
+# macOS metadata
+.DS_Store
+
+# Logs
+*.log

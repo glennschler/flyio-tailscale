@@ -14,7 +14,17 @@ AUTHKEY_VAR="TAILSCALE_AUTHKEY_${REGION_UPPER}"
 eval "TAILSCALE_AUTHKEY=\${${AUTHKEY_VAR}:-}"
 : "${TAILSCALE_AUTHKEY:?Missing ${AUTHKEY_VAR} secret for region ${FLY_REGION}}"
 
-TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION}-$(date -u +%Y%m%d-%H%M%S)}"
+# Reuse the Fly app's trailing -YYYYMMDD-HHMMSS timestamp so all 3 machines share it
+APP_TIMESTAMP=""
+case "${FLY_APP_NAME:-}" in
+  *-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9])
+    APP_TIME="${FLY_APP_NAME##*-}"
+    APP_WITHOUT_TIME="${FLY_APP_NAME%-*}"
+    APP_DATE="${APP_WITHOUT_TIME##*-}"
+    APP_TIMESTAMP="${APP_DATE}-${APP_TIME}"
+    ;;
+esac
+TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION}-${APP_TIMESTAMP:-$(date -u +%Y%m%d-%H%M%S)}}"
 
 mkdir -p "${TAILSCALE_STATE_DIR}" /var/run/tailscale
 

@@ -23,6 +23,7 @@ There are no default regions. `./deploy.sh` always prompts you to pick 3 distinc
 ## Prerequisites
 
 - [Fly.io CLI (`flyctl`)](https://fly.io/docs/hands-on/install-flyctl/) installed and authenticated (`fly auth login`)
+- [GitHub CLI (`gh`)](https://cli.github.com/) installed and authenticated (`gh auth login`) — used to create your repo from this template and optionally configure GitHub Actions secrets/variables
 - `jq` installed (`brew install jq` on macOS or `sudo apt install jq` on Ubuntu)
 - Three Tailscale auth keys (`tskey-auth-...`) — one for each region you select
 
@@ -30,13 +31,15 @@ There are no default regions. `./deploy.sh` always prompts you to pick 3 distinc
 
 ## Quick Start
 
-### 1. Clone and run `./deploy.sh`
+### 1. Create a repo from the template and run `./deploy.sh`
 
 ```bash
-git clone <your-repo-url>
-cd <repo-folder>
+gh repo create <new-repo-name> --template glennschler/flyio-tailscale --private --clone
+cd <new-repo-name>
 ./deploy.sh
 ```
+
+*(Use `--public` instead of `--private` if you prefer. If this repo isn't marked as a template yet, enable **Template repository** in GitHub Settings or run `gh repo edit glennschler/flyio-tailscale --template` once. This keeps your app's `origin`, secrets, variables, and `fly.toml` completely separate from the template repo.)*
 
 `./deploy.sh` walks you through the setup:
 
@@ -44,28 +47,31 @@ cd <repo-folder>
 2. **Three distinct regions** (always prompted, no defaults) — choose from the table above.
 3. **Region-specific Tailscale auth keys** — prompts securely (Enter to skip each) and stages `TAILSCALE_AUTHKEY_<REGION>` for each selected region.
 4. **Provision & deploy** — writes `app =` and `primary_region =` to `fly.toml`, deploys Region 1 (with `--ha=false` on new apps), clones a machine into Regions 2 and 3 if missing, and sets Region 3 (the cold standby backup) to `restart=no` and stops it.
+5. **GitHub Actions setup (via `gh`)** — confirms the detected repository and offers to save `FLY_API_TOKEN`, `FLY_REGIONS`, `FLY_FIRST_UPDATE_DATE` (tomorrow UTC), and `FLY_APP_NAME`, prompting before overwriting any existing secret or differing variable.
 
 Re-running `./deploy.sh` prompts for a prefix and 3 regions again, creating a new `<prefix>-YYYYMMDD-HHMMSS` app (you can also pass a specific region code as `./deploy.sh <region>` to override which region gets stopped).
 
 ### 2. Approve exit nodes in Tailscale
 
-In the [Tailscale Admin Console](https://login.tailscale.com/admin/machines), find each node (`fly-<region>-YYYYMMDD-HHMMSS` in UTC, unless `TS_HOSTNAME` is overridden) and enable **Use as exit node** under **Edit route settings**.
+In the [Tailscale Admin Console](https://login.tailscale.com/admin/machines), find each node (`fly-<region>-YYYYMMDD-HHMMSS`, reusing the Fly.io app's UTC timestamp so all 3 machines match, or falling back to container boot time if the app name has no timestamp) and enable **Use as exit node** under **Edit route settings**.
 
 *(To approve the cold standby backup node, temporarily start it with `fly m start <BACKUP_MACHINE_ID> -a <APP>`, approve it, then stop it again with `./deploy.sh`.)*
 
 ## Automated Staggered 21-Day Updates (GitHub Actions)
 
-The workflow [.github/workflows/staggered-update.yml](.github/workflows/staggered-update.yml) runs daily at `04:00 UTC` (and supports manual runs via `workflow_dispatch`). It checks the Unix epoch day modulo `21` and rebuilds/updates only one region per week so `alpine:latest` and `tailscale:stable` stay fresh without restarting all nodes at once:
+The workflow [.github/workflows/staggered-update.yml](.github/workflows/staggered-update.yml) runs daily at `04:00 UTC` (and supports manual runs via `workflow_dispatch`). It rebuilds/updates only one region per week on a 21-day cycle relative to `FLY_FIRST_UPDATE_DATE` (set by `./deploy.sh` to tomorrow UTC on initial setup) so `alpine:latest` and `tailscale:stable` stay fresh without restarting all nodes at once:
 
-| Slot (`epoch_days % 21`) | Region | Behavior |
+| Days since `FLY_FIRST_UPDATE_DATE` (`% 21`) | Region | Behavior |
 | --- | --- | --- |
-| `3` | Region 1 (active) | Rebuilds and restarts (e.g. `2026-12-27`, then every 21 days) |
-| `10` | Region 2 (active) | Rebuilds and restarts (+7 days) |
-| `17` | Region 3 (cold standby backup) | Rebuilds and updates (+7 days; passes `--skip-start --restart no` when stopped) |
+| `0` | Region 1 (active) | Rebuilds and restarts (starts tomorrow UTC, then every 21 days) |
+| `7` | Region 2 (active) | Rebuilds and restarts (+7 days) |
+| `14` | Region 3 (cold standby backup) | Rebuilds and updates (+14 days; passes `--skip-start --restart no` when stopped) |
+
+*(If `FLY_FIRST_UPDATE_DATE` is not set, the workflow falls back to fixed `epoch_days % 21` slots `3`, `10`, and `17`.)*
 
 ### Setup
 
-If the [GitHub CLI (`gh`)](https://cli.github.com/) is installed and authenticated (`gh auth login`), `./deploy.sh` offers to configure `FLY_API_TOKEN`, `FLY_REGIONS`, and `FLY_APP_NAME` automatically after deploying a new app—confirming the detected repository first and prompting before overwriting any existing secret or differing variable.
+If the [GitHub CLI (`gh`)](https://cli.github.com/) is installed and authenticated (`gh auth login`), `./deploy.sh` offers to configure `FLY_API_TOKEN`, `FLY_REGIONS`, `FLY_FIRST_UPDATE_DATE`, and `FLY_APP_NAME` automatically after deploying a new app—confirming the detected repository first and prompting before overwriting any existing secret or differing variable.
 
 To set them manually instead:
 
@@ -78,8 +84,9 @@ To set them manually instead:
 2. Add it in **GitHub Settings → Secrets and variables → Actions → Secrets**:
    - **`FLY_API_TOKEN`** — the deploy token above (the only required secret)
 
-3. Add the required repository variable under **Variables**:
+3. Add the repository variables under **Variables**:
    - **`FLY_REGIONS`** — comma-separated list of your 3 distinct regions in order `<REGION_1>,<REGION_2>,<REGION_3>` (no default; must be chosen from the table above)
+   - **`FLY_FIRST_UPDATE_DATE`** *(optional, recommended)* — UTC start date (`YYYY-MM-DD`, e.g. tomorrow) for Region 1's first update; Regions 2 and 3 follow at `+7` and `+14` days
 
 4. *(Optional)* Add under **Variables** if you keep `app =` out of `fly.toml` in Git:
    - **`FLY_APP_NAME`** — your Fly.io app name
