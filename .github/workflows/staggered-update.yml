@@ -44,15 +44,41 @@ jobs:
       - name: Check staggered 21-day slot and update matching machine
         env:
           APP_NAME: ${{ steps.resolve-app.outputs.app_name }}
+          VAR_FLY_REGIONS: ${{ vars.FLY_REGIONS }}
         run: |
+          if [ -z "${VAR_FLY_REGIONS:-}" ]; then
+            echo "Error: Repository variable FLY_REGIONS is not set (expected 3 comma-separated region IDs)." >&2
+            exit 1
+          fi
+
+          CLEAN_REGIONS=$(printf '%s' "$VAR_FLY_REGIONS" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          IFS=',' read -r R1 R2 R3 EXTRA <<< "$CLEAN_REGIONS"
+
+          if [ -z "${R1:-}" ] || [ -z "${R2:-}" ] || [ -z "${R3:-}" ] || [ -n "${EXTRA:-}" ]; then
+            echo "Error: Invalid FLY_REGIONS='$VAR_FLY_REGIONS' (expected exactly 3 comma-separated region IDs)." >&2
+            exit 1
+          fi
+
+          for R in "$R1" "$R2" "$R3"; do
+            case "$R" in
+              fra|iad|lhr|nrt|sin|sjc) ;;
+              *) echo "Error: Unsupported region '$R' in FLY_REGIONS." >&2; exit 1 ;;
+            esac
+          done
+
+          if [ "$R1" = "$R2" ] || [ "$R1" = "$R3" ] || [ "$R2" = "$R3" ]; then
+            echo "Error: All 3 regions in FLY_REGIONS must be distinct." >&2
+            exit 1
+          fi
+
           DAYS_SINCE_EPOCH=$(( $(date -u +%s) / 86400 ))
           SLOT=$((DAYS_SINCE_EPOCH % 21))
 
           case "$SLOT" in
-            3)  TARGET_REGION="fra" ;;
-            10) TARGET_REGION="lhr" ;;
-            17) TARGET_REGION="iad" ;;
-            *)  echo "Slot $SLOT: No region scheduled today."; exit 0 ;;
+            3)  TARGET_REGION="$R1" ;;
+            10) TARGET_REGION="$R2" ;;
+            17) TARGET_REGION="$R3" ;;
+            *)  echo "Slot $SLOT: No region scheduled today (regions: $R1,$R2,$R3)."; exit 0 ;;
           esac
 
           MACHINE_JSON=$(flyctl machines list -a "$APP_NAME" --json | jq -c --arg region "$TARGET_REGION" '[.[] | select(.region == $region)][0] // empty')

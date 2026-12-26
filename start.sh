@@ -4,15 +4,17 @@ set -eu
 TAILSCALE_STATE_DIR="/var/lib/tailscale"
 TAILSCALE_SOCKET="/var/run/tailscale/tailscaled.sock"
 
-TAILSCALE_AUTHKEY=""
-case "${FLY_REGION:-}" in
-  fra) TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY_FRA:-}" ;;
-  lhr) TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY_LHR:-}" ;;
-  iad) TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY_IAD:-}" ;;
+: "${FLY_REGION:?FLY_REGION is not set}"
+REGION_UPPER=$(printf '%s' "${FLY_REGION}" | tr '[:lower:]' '[:upper:]')
+case "${REGION_UPPER}" in
+  [A-Z][A-Z][A-Z]) ;;
+  *) echo "Invalid FLY_REGION: ${FLY_REGION}" >&2; exit 1 ;;
 esac
-: "${TAILSCALE_AUTHKEY:?Unsupported region ${FLY_REGION:-unknown} or missing TAILSCALE_AUTHKEY_<REGION> secret (expected fra, lhr, or iad)}"
+AUTHKEY_VAR="TAILSCALE_AUTHKEY_${REGION_UPPER}"
+eval "TAILSCALE_AUTHKEY=\${${AUTHKEY_VAR}:-}"
+: "${TAILSCALE_AUTHKEY:?Missing ${AUTHKEY_VAR} secret for region ${FLY_REGION}}"
 
-TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION:-exit}-$(date -u +%Y%m%d-%H%M%S)}"
+TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION}-$(date -u +%Y%m%d-%H%M%S)}"
 
 mkdir -p "${TAILSCALE_STATE_DIR}" /var/run/tailscale
 

@@ -1,90 +1,57 @@
 # flyio-tailscale
 
-Deploy Tailscale exit nodes on Fly.io across three regions (`fra`, `lhr`, and `iad`, with `iad` kept stopped as a warm standby) with automated staggered 21-day image updates via GitHub Actions.
+Deploy Tailscale exit nodes on Fly.io across three distinct regions (two active exit nodes plus a third **cold standby backup** kept stopped) with automated staggered 21-day image updates via GitHub Actions.
 
-`fly.toml` intentionally omits `app =` so this repository can be used as a reusable template.
+`fly.toml` intentionally omits `app =` and `primary_region =` so this repository works as a reusable template; `./deploy.sh` sets `primary_region` to the **first region** you choose when prompted.
+
+## Available Regions
+
+There are no default regions. `./deploy.sh` always prompts you to pick 3 distinct regions from:
+
+| Region ID | Location |
+| --- | --- |
+| `fra` | Frankfurt, Germany |
+| `iad` | Ashburn, Virginia (US) |
+| `lhr` | London, United Kingdom |
+| `nrt` | Tokyo, Japan |
+| `sin` | Singapore, Singapore |
+| `sjc` | San Jose, California (US) |
+
+- **Region 1 (primary) & Region 2:** Run continuously as your active Tailscale exit nodes.
+- **Region 3 (cold standby backup):** Provisioned and kept **stopped** with `restart=no`. Because it stays stopped, it does not serve traffic or restart on its own; you can start it manually whenever you need a failover exit node (for example, during an outage or maintenance in your active regions).
 
 ## Prerequisites
 
 - [Fly.io CLI (`flyctl`)](https://fly.io/docs/hands-on/install-flyctl/) installed and authenticated (`fly auth login`)
 - `jq` installed (`brew install jq` on macOS or `sudo apt install jq` on Ubuntu)
-- Three Tailscale auth keys (`tskey-auth-...`) — one for each region (`fra`, `lhr`, and `iad`)
+- Three Tailscale auth keys (`tskey-auth-...`) — one for each region you select
 
-> Because `start.sh` uses `--state=mem:`, use **ephemeral/reusable** tailscale auth keys (or ensure each region's key stays valid across restarts/rebuilds).
+> Because `start.sh` uses `--state=mem:`, use **reusable/ephemeral** auth keys so nodes can re-register cleanly across restarts and rebuilds.
 
-## Quick Start (New App + 3 Region Machines)
+## Quick Start
 
-### 1. Clone the repository
+### 1. Clone and run `./deploy.sh`
 
 ```bash
 git clone <your-repo-url>
 cd <repo-folder>
-```
-
-### 2. Create the Fly.io app and stage the region secrets
-
-Pick a globally unique Fly.io app name (replace `<APP>` below):
-
-```bash
-fly apps create <APP>
-
-fly secrets set --stage -a <APP> \
-  TAILSCALE_AUTHKEY_FRA="tskey-auth-..." \
-  TAILSCALE_AUTHKEY_LHR="tskey-auth-..." \
-  TAILSCALE_AUTHKEY_IAD="tskey-auth-..."
-```
-
-> `start.sh` only accepts the three region-specific secrets above (`TAILSCALE_AUTHKEY_FRA`, `TAILSCALE_AUTHKEY_LHR`, and `TAILSCALE_AUTHKEY_IAD`) and exits immediately if `FLY_REGION` is not one of `fra`, `lhr`, or `iad` or if that region's secret is missing.
-
-### 3. Deploy the first machine (`fra`) and clone into `lhr` and `iad`
-
-Save `app = "<APP>"` at the top of `fly.toml` (or let `./deploy.sh` prompt you and write it automatically). To deploy a single machine in the primary region (`fra`) without creating an extra HA machine:
-
-```bash
-fly deploy --ha=false -a <APP>
-```
-
-Check the machine ID created in `fra`:
-
-```bash
-fly machines list -a <APP>
-```
-
-Clone that machine into `lhr` and `iad`:
-
-```bash
-fly machine clone <FRA_MACHINE_ID> --region lhr -a <APP>
-fly machine clone <FRA_MACHINE_ID> --region iad -a <APP>
-```
-
-Confirm you now have one machine in each of `fra`, `lhr`, and `iad`:
-
-```bash
-fly machines list -a <APP>
-```
-
-### 4. Set `iad` to `restart=no` and stop it
-
-Run `./deploy.sh` to deploy updates and keep `iad` stopped with `restart=no` automatically (or pass another region name as the first argument):
-
-```bash
 ./deploy.sh
 ```
 
-> **Note:** If you run `./deploy.sh` on a brand-new app before Step 2, it will create the app, prompt for `TS_AUTHKEY` (press **Enter to skip** since `start.sh` uses the three `TAILSCALE_AUTHKEY_<REGION>` secrets above), write `app = "<APP>"` to `fly.toml`, deploy, and stop `iad` if present.
+`./deploy.sh` walks you through the setup:
 
-To stop `iad` manually instead:
+1. **App name** (when `app =` is missing from `fly.toml`) — creates the Fly.io app if it doesn't already exist.
+2. **Three distinct regions** (always prompted, no defaults) — choose from the table above.
+3. **Region-specific Tailscale auth keys** (for new apps) — prompts securely (Enter to skip each) and stages `TAILSCALE_AUTHKEY_<REGION>` for each selected region.
+4. **Provision & deploy** — writes `app =` and `primary_region =` to `fly.toml`, deploys Region 1 (with `--ha=false` on new apps), clones a machine into Regions 2 and 3 if missing, and sets Region 3 (the cold standby backup) to `restart=no` and stops it.
 
-```bash
-fly m update <IAD_MACHINE_ID> --restart no -a <APP> --yes
-fly m stop <IAD_MACHINE_ID> -a <APP>
-```
+Re-running `./deploy.sh` later prompts for your 3 regions again, deploys updates, and keeps Region 3 stopped (you can also pass a specific region code as `./deploy.sh <region>` to override which region gets stopped).
 
-### 5. Approve exit nodes in Tailscale
+### 2. Approve exit nodes in Tailscale
 
-In the [Tailscale Admin Console](https://login.tailscale.com/admin/machines), find each node (`fly-fra-YYYYMMDD-HHMMSS`, `fly-lhr-YYYYMMDD-HHMMSS`, and `fly-iad-YYYYMMDD-HHMMSS` in UTC unless `TS_HOSTNAME` is overridden) and enable **Use as exit node** under **Edit route settings**.
+In the [Tailscale Admin Console](https://login.tailscale.com/admin/machines), find each node (`fly-<region>-YYYYMMDD-HHMMSS` in UTC, unless `TS_HOSTNAME` is overridden) and enable **Use as exit node** under **Edit route settings**.
 
-*(To approve `fly-iad-...`, temporarily start it with `fly m start <IAD_MACHINE_ID> -a <APP>`, approve it, then stop it again with `./deploy.sh`.)*
+*(To approve the cold standby backup node, temporarily start it with `fly m start <BACKUP_MACHINE_ID> -a <APP>`, approve it, then stop it again with `./deploy.sh`.)*
 
 ## Automated Staggered 21-Day Updates (GitHub Actions)
 
@@ -92,9 +59,9 @@ The workflow [.github/workflows/staggered-update.yml](.github/workflows/staggere
 
 | Slot (`epoch_days % 21`) | Region | Behavior |
 | --- | --- | --- |
-| `3` | `fra` | Rebuilds and restarts `fra` (e.g. `2026-12-27`, then every 21 days) |
-| `10` | `lhr` | Rebuilds and restarts `lhr` (+7 days) |
-| `17` | `iad` | Rebuilds and updates `iad` (+7 days; passes `--skip-start --restart no` when stopped) |
+| `3` | Region 1 (active) | Rebuilds and restarts (e.g. `2026-12-27`, then every 21 days) |
+| `10` | Region 2 (active) | Rebuilds and restarts (+7 days) |
+| `17` | Region 3 (cold standby backup) | Rebuilds and updates (+7 days; passes `--skip-start --restart no` when stopped) |
 
 ### Setup
 
@@ -107,10 +74,13 @@ The workflow [.github/workflows/staggered-update.yml](.github/workflows/staggere
 2. Add it in **GitHub Settings → Secrets and variables → Actions → Secrets**:
    - **`FLY_API_TOKEN`** — the deploy token above (the only required secret)
 
-3. *(Optional)* If you keep `app =` out of `fly.toml` in Git, add a repository variable under **Variables**:
+3. Add the required repository variable under **Variables**:
+   - **`FLY_REGIONS`** — comma-separated list of your 3 distinct regions in order `<REGION_1>,<REGION_2>,<REGION_3>` (no default; must be chosen from the table above)
+
+4. *(Optional)* Add under **Variables** if you keep `app =` out of `fly.toml` in Git:
    - **`FLY_APP_NAME`** — your Fly.io app name
 
-   The staggered workflow resolves the app name in this order:
+   The staggered workflow resolves `APP_NAME` in this order:
    1. `app =` in `fly.toml` (ignoring blank values and `CHANGE_ME`)
    2. Repository variable `FLY_APP_NAME`
    3. Fallback `tailscale-01`
@@ -121,4 +91,4 @@ The workflow [.github/workflows/staggered-update.yml](.github/workflows/staggere
 
 ## Reusing as a Template
 
-If you clone this repository for another app and want to keep `fly.toml` unpinned in Git, do not commit the `app = "<APP>"` line written by `./deploy.sh` (and set `FLY_APP_NAME` in GitHub Actions Variables instead).
+If you clone this repository for another app and want to keep `fly.toml` unpinned in Git, do not commit the `app =` / `primary_region =` changes written by `./deploy.sh` (and set `FLY_APP_NAME` and `FLY_REGIONS` in GitHub Actions Variables instead).
