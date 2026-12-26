@@ -1,0 +1,57 @@
+name: Staggered 21-Day Fly Update
+
+on:
+  schedule:
+    # Runs once daily at 04:00 UTC
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  update-region:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      APP_NAME: tailscale-01
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Check staggered 21-day slot and update matching machine
+        run: |
+          DAY_OF_YEAR=$(date -u +%j | sed 's/^0*//')
+          SLOT=$((DAY_OF_YEAR % 21))
+
+          case "$SLOT" in
+            4)  TARGET_REGION="fra" ;;
+            11)  TARGET_REGION="lhr" ;;
+            18) TARGET_REGION="iad" ;;
+            *)  echo "Slot $SLOT: No region scheduled today."; exit 0 ;;
+          esac
+
+          MACHINE_JSON=$(flyctl machines list -a "$APP_NAME" --json | jq -c --arg region "$TARGET_REGION" '[.[] | select(.region == $region)][0] // empty')
+          if [ -z "$MACHINE_JSON" ]; then
+            echo "No machine found for region $TARGET_REGION"
+            exit 0
+          fi
+
+          MACHINE_ID=$(echo "$MACHINE_JSON" | jq -r '.id')
+          MACHINE_STATE=$(echo "$MACHINE_JSON" | jq -r '.state')
+
+          echo "Updating $TARGET_REGION ($MACHINE_ID, state=$MACHINE_STATE)..."
+          IMAGE_LABEL="staggered-${TARGET_REGION}-$(date -u +%Y%m%d%H%M%S)"
+          IMAGE="registry.fly.io/${APP_NAME}:${IMAGE_LABEL}"
+
+          # Build image once with fresh base layers and update ONLY this machine
+          flyctl deploy --build-only --push --remote-only --no-cache --image-label "$IMAGE_LABEL" -a "$APP_NAME"
+
+          if [ "$MACHINE_STATE" = "stopped" ]; then
+            echo "Machine $MACHINE_ID is currently stopped; passing --skip-start --restart no to keep it stopped."
+            flyctl machine update "$MACHINE_ID" --image "$IMAGE" --skip-start --restart no -a "$APP_NAME" --yes
+          else
+            flyctl machine update "$MACHINE_ID" --image "$IMAGE" -a "$APP_NAME" --yes
+          fi

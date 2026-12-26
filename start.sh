@@ -4,13 +4,13 @@ set -eu
 TAILSCALE_STATE_DIR="/var/lib/tailscale"
 TAILSCALE_SOCKET="/var/run/tailscale/tailscaled.sock"
 
+TAILSCALE_AUTHKEY=""
 case "${FLY_REGION:-}" in
   fra) TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY_FRA:-}" ;;
   lhr) TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY_LHR:-}" ;;
   iad) TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY_IAD:-}" ;;
-  *)   TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}" ;;
 esac
-: "${TAILSCALE_AUTHKEY:?Set TAILSCALE_AUTHKEY for region ${FLY_REGION:-unknown} as a Fly secret}"
+: "${TAILSCALE_AUTHKEY:?Unsupported region ${FLY_REGION:-unknown} or missing TAILSCALE_AUTHKEY_<REGION> secret (expected fra, lhr, or iad)}"
 
 TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION:-exit}}"
 
