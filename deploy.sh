@@ -16,6 +16,35 @@ is_allowed_region() {
   esac
 }
 
+prompt_app_prefix() {
+  local raw=""
+  local prefix=""
+  while true; do
+    read -r -p "Enter Fly.io app name prefix: " raw
+    prefix=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+    while [ "${prefix%-}" != "$prefix" ]; do
+      prefix="${prefix%-}"
+    done
+    if [ -z "$prefix" ]; then
+      echo "Error: App name prefix cannot be empty." >&2
+      continue
+    fi
+    case "$prefix" in
+      -*|*[!a-z0-9-]*)
+        echo "Error: App name prefix must contain only lowercase letters, numbers, and hyphens, and start with a letter or number." >&2
+        continue
+        ;;
+    esac
+    # Fly.io app names follow DNS label rules (max 63 chars); "-YYYYMMDD-HHMMSS" is 16 chars
+    if [ "${#prefix}" -gt 47 ]; then
+      echo "Error: App name prefix must be 47 characters or fewer (16 characters are reserved for -YYYYMMDD-HHMMSS)." >&2
+      continue
+    fi
+    printf '%s' "$prefix"
+    return 0
+  done
+}
+
 prompt_region() {
   local label="$1"
   local val=""
@@ -52,20 +81,10 @@ primary_region = '$primary_region'
   fi
 }
 
-if [ -f fly.toml ]; then
-  APP=$(grep -E '^[[:space:]]*app[[:space:]]*=' fly.toml | head -n1 | sed -E "s/.*=[[:space:]]*['\"]?([^'\"[:space:]]*).*/\1/" || true)
-fi
-
-PROMPTED_APP=false
-if [ -z "$APP" ] || [ "$APP" = "CHANGE_ME" ]; then
-  read -r -p "Enter Fly.io app name: " APP
-  APP=$(printf '%s' "$APP" | tr -d '[:space:]')
-  if [ -z "$APP" ]; then
-    echo "Error: App name cannot be empty." >&2
-    exit 1
-  fi
-  PROMPTED_APP=true
-fi
+APP_PREFIX=$(prompt_app_prefix)
+TIMESTAMP=$(date -u +%Y%m%d-%H%M%S)
+APP="${APP_PREFIX}-${TIMESTAMP}"
+echo "App name for this deploy: $APP"
 
 echo ""
 echo "Available Fly.io regions:"
@@ -92,33 +111,31 @@ while true; do
 done
 echo ""
 
-if [ "$PROMPTED_APP" = "true" ]; then
-  if fly apps list --json | jq -e --arg app "$APP" 'any(.[]; .Name == $app)' >/dev/null 2>&1; then
-    echo "Fly.io app '$APP' already exists; skipping creation."
-  else
-    echo "Creating Fly.io app '$APP'..."
-    fly apps create "$APP"
-    NEW_APP=true
-  fi
+if fly apps list --json | jq -e --arg app "$APP" 'any(.[]; .Name == $app)' >/dev/null 2>&1; then
+  echo "Fly.io app '$APP' already exists; skipping creation."
+else
+  echo "Creating Fly.io app '$APP'..."
+  fly apps create "$APP"
+  NEW_APP=true
+fi
 
-  # Prompt for each region's Tailscale auth key (hidden input, Enter to skip)
-  SECRET_ARGS=()
-  for REGION in "$R1" "$R2" "$R3"; do
-    REGION_UPPER=$(printf '%s' "$REGION" | tr '[:lower:]' '[:upper:]')
-    VAR_NAME="TAILSCALE_AUTHKEY_${REGION_UPPER}"
-    read -r -s -p "Enter ${VAR_NAME} for ${APP} (press Enter to skip): " KEY_VAL
-    echo
-    if [ -n "$KEY_VAL" ]; then
-      SECRET_ARGS+=("${VAR_NAME}=${KEY_VAL}")
-    fi
-  done
-
-  if [ "${#SECRET_ARGS[@]}" -gt 0 ]; then
-    echo "Staging Tailscale auth key secret(s) on ${APP}..."
-    fly secrets set "${SECRET_ARGS[@]}" --stage -a "$APP"
-  else
-    echo "Skipping Tailscale auth key secret setup."
+# Prompt for each region's Tailscale auth key (hidden input, Enter to skip)
+SECRET_ARGS=()
+for REGION in "$R1" "$R2" "$R3"; do
+  REGION_UPPER=$(printf '%s' "$REGION" | tr '[:lower:]' '[:upper:]')
+  VAR_NAME="TAILSCALE_AUTHKEY_${REGION_UPPER}"
+  read -r -s -p "Enter ${VAR_NAME} for ${APP} (press Enter to skip): " KEY_VAL
+  echo
+  if [ -n "$KEY_VAL" ]; then
+    SECRET_ARGS+=("${VAR_NAME}=${KEY_VAL}")
   fi
+done
+
+if [ "${#SECRET_ARGS[@]}" -gt 0 ]; then
+  echo "Staging Tailscale auth key secret(s) on ${APP}..."
+  fly secrets set "${SECRET_ARGS[@]}" --stage -a "$APP"
+else
+  echo "Skipping Tailscale auth key secret setup."
 fi
 
 # Save app = "$APP" and primary_region = '$R1' in fly.toml (portable across macOS BSD sed and GNU sed)

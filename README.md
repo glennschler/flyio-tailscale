@@ -40,12 +40,12 @@ cd <repo-folder>
 
 `./deploy.sh` walks you through the setup:
 
-1. **App name** (when `app =` is missing from `fly.toml`) — creates the Fly.io app if it doesn't already exist.
+1. **App name prefix** (always prompted) — appends a UTC datetimestamp (`<prefix>-YYYYMMDD-HHMMSS`) to form a new Fly.io app name on every deploy, and creates the app if it doesn't already exist.
 2. **Three distinct regions** (always prompted, no defaults) — choose from the table above.
-3. **Region-specific Tailscale auth keys** (for new apps) — prompts securely (Enter to skip each) and stages `TAILSCALE_AUTHKEY_<REGION>` for each selected region.
+3. **Region-specific Tailscale auth keys** — prompts securely (Enter to skip each) and stages `TAILSCALE_AUTHKEY_<REGION>` for each selected region.
 4. **Provision & deploy** — writes `app =` and `primary_region =` to `fly.toml`, deploys Region 1 (with `--ha=false` on new apps), clones a machine into Regions 2 and 3 if missing, and sets Region 3 (the cold standby backup) to `restart=no` and stops it.
 
-Re-running `./deploy.sh` later prompts for your 3 regions again, deploys updates, and keeps Region 3 stopped (you can also pass a specific region code as `./deploy.sh <region>` to override which region gets stopped).
+Re-running `./deploy.sh` prompts for a prefix and 3 regions again, creating a new `<prefix>-YYYYMMDD-HHMMSS` app (you can also pass a specific region code as `./deploy.sh <region>` to override which region gets stopped).
 
 ### 2. Approve exit nodes in Tailscale
 
