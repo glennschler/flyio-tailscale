@@ -12,7 +12,7 @@ case "${FLY_REGION:-}" in
 esac
 : "${TAILSCALE_AUTHKEY:?Unsupported region ${FLY_REGION:-unknown} or missing TAILSCALE_AUTHKEY_<REGION> secret (expected fra, lhr, or iad)}"
 
-TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION:-exit}}"
+TS_HOSTNAME="${TS_HOSTNAME:-fly-${FLY_REGION:-exit}-$(date -u +%Y%m%d-%H%M%S)}"
 
 mkdir -p "${TAILSCALE_STATE_DIR}" /var/run/tailscale
 

@@ -82,9 +82,9 @@ fly m stop <IAD_MACHINE_ID> -a <APP>
 
 ### 5. Approve exit nodes in Tailscale
 
-In the [Tailscale Admin Console](https://login.tailscale.com/admin/machines), find each node (`fly-fra`, `fly-lhr`, and `fly-iad` unless `TS_HOSTNAME` is overridden) and enable **Use as exit node** under **Edit route settings**.
+In the [Tailscale Admin Console](https://login.tailscale.com/admin/machines), find each node (`fly-fra-YYYYMMDD-HHMMSS`, `fly-lhr-YYYYMMDD-HHMMSS`, and `fly-iad-YYYYMMDD-HHMMSS` in UTC unless `TS_HOSTNAME` is overridden) and enable **Use as exit node** under **Edit route settings**.
 
-*(To approve `fly-iad`, temporarily start it with `fly m start <IAD_MACHINE_ID> -a <APP>`, approve it, then stop it again with `./deploy.sh`.)*
+*(To approve `fly-iad-...`, temporarily start it with `fly m start <IAD_MACHINE_ID> -a <APP>`, approve it, then stop it again with `./deploy.sh`.)*
 
 ## Automated Staggered 21-Day Updates (GitHub Actions)
 
