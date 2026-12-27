@@ -1,11 +1,11 @@
 name: Deploy Fly.io Tailscale Exit Nodes
 
 on:
-  push:
-    branches:
-      - main
+  # Manual trigger only so routine pushes don't redeploy all regions
+  # or wake up the cold-standby backup machine.
   workflow_dispatch:
 
+# Prevent overlapping deployments to the same Fly.io app
 concurrency:
   group: fly-deploy
   cancel-in-progress: false
@@ -13,17 +13,26 @@ concurrency:
 jobs:
   deploy:
     name: Build and Deploy
+    # Skip running this workflow on the template repository itself.
+    # Repositories created via "Use this template" have is_template = false
+    # and will run normally when triggered manually.
+    if: ${{ !github.event.repository.is_template }}
+
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      # Check out repository files (fly.toml, Dockerfile, etc.)
       - name: Check out repository
         uses: actions/checkout@v7
 
+      # Install flyctl CLI on the runner
       - name: Setup flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
 
+      # Build the image remotely without cache and deploy to all regions
       - name: Deploy to all regions
         env:
+          # App-scoped Fly.io deploy token stored in GitHub Repository Secrets
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: flyctl deploy --remote-only --no-cache --ha=false
