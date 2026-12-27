@@ -2,26 +2,38 @@ name: Staggered 21-Day Fly Update
 
 on:
   schedule:
-    # Runs once daily at 04:00 UTC
-    - cron: '0 4 * * *'
+    # Runs once daily at 03:00 UTC
+    - cron: '0 3 * * *'
+  # Allows triggering a run manually from the GitHub Actions tab
   workflow_dispatch:
 
+# Prevent overlapping deployments to the same Fly.io app
 concurrency:
   group: fly-deploy
   cancel-in-progress: false
 
 jobs:
   update-region:
+    # Skip running this workflow on the template repository itself.
+    # Repositories created via "Use this template" have is_template = false
+    # and will run normally on schedule and manual triggers.
+    if: ${{ !github.event.repository.is_template }}
+
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
+      # App-scoped Fly.io deploy token stored in GitHub Repository Secrets
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
     steps:
+      # Check out repository files (needed if fly.toml or Dockerfile is read)
       - uses: actions/checkout@v4
+
+      # Install flyctl CLI on the runner
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
+      # Determine which Fly.io app to target (fly.toml -> FLY_APP_NAME var -> fallback)
       - name: Resolve APP_NAME
         id: resolve-app
         env:
@@ -41,25 +53,31 @@ jobs:
           echo "Resolved APP_NAME=$APP_NAME"
           echo "app_name=$APP_NAME" >> "$GITHUB_OUTPUT"
 
+      # Check if today falls on a 21-day update slot for one of the 3 regions,
+      # and if so, rebuild the image and update ONLY that region's machine.
       - name: Check staggered 21-day slot and update matching machine
         env:
           APP_NAME: ${{ steps.resolve-app.outputs.app_name }}
           VAR_FLY_REGIONS: ${{ vars.FLY_REGIONS }}
           VAR_FIRST_UPDATE_DATE: ${{ vars.FLY_FIRST_UPDATE_DATE }}
         run: |
+          # Validate that FLY_REGIONS repository variable is set
           if [ -z "${VAR_FLY_REGIONS:-}" ]; then
             echo "Error: Repository variable FLY_REGIONS is not set (expected 3 comma-separated region IDs)." >&2
             exit 1
           fi
 
+          # Strip whitespace and lowercase region codes before splitting
           CLEAN_REGIONS=$(printf '%s' "$VAR_FLY_REGIONS" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
           IFS=',' read -r R1 R2 R3 EXTRA <<< "$CLEAN_REGIONS"
 
+          # Require exactly 3 comma-separated regions
           if [ -z "${R1:-}" ] || [ -z "${R2:-}" ] || [ -z "${R3:-}" ] || [ -n "${EXTRA:-}" ]; then
             echo "Error: Invalid FLY_REGIONS='$VAR_FLY_REGIONS' (expected exactly 3 comma-separated region IDs)." >&2
             exit 1
           fi
 
+          # Confirm all 3 regions are in the supported allowlist
           for R in "$R1" "$R2" "$R3"; do
             case "$R" in
               fra|iad|lhr|nrt|sin|sjc) ;;
@@ -67,14 +85,17 @@ jobs:
             esac
           done
 
+          # Ensure no duplicate regions were entered
           if [ "$R1" = "$R2" ] || [ "$R1" = "$R3" ] || [ "$R2" = "$R3" ]; then
             echo "Error: All 3 regions in FLY_REGIONS must be distinct." >&2
             exit 1
           fi
 
+          # Calculate current UTC day index for 21-day modulo rotation
           DAYS_SINCE_EPOCH=$(( $(date -u +%s) / 86400 ))
 
           if [ -n "${VAR_FIRST_UPDATE_DATE:-}" ]; then
+            # Validate YYYY-MM-DD format for the configured start date
             if ! printf '%s' "$VAR_FIRST_UPDATE_DATE" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
               echo "Error: Invalid FLY_FIRST_UPDATE_DATE='$VAR_FIRST_UPDATE_DATE' (expected YYYY-MM-DD in UTC)." >&2
               exit 1
@@ -85,6 +106,7 @@ jobs:
               echo "First update scheduled for $VAR_FIRST_UPDATE_DATE; skipping today."
               exit 0
             fi
+            # Rotate regions every 7 days: Day 0 -> R1, Day 7 -> R2, Day 14 -> R3
             SLOT=$(( (DAYS_SINCE_EPOCH - START_DAYS) % 21 ))
             case "$SLOT" in
               0)  TARGET_REGION="$R1" ;;
@@ -103,6 +125,7 @@ jobs:
             esac
           fi
 
+          # Look up the single Fly.io machine matching today's target region
           MACHINE_JSON=$(flyctl machines list -a "$APP_NAME" --json | jq -c --arg region "$TARGET_REGION" '[.[] | select(.region == $region)][0] // empty')
           if [ -z "$MACHINE_JSON" ]; then
             echo "No machine found for region $TARGET_REGION"
@@ -119,6 +142,7 @@ jobs:
           # Build image once with fresh base layers and update ONLY this machine
           flyctl deploy --build-only --push --remote-only --no-cache --image-label "$IMAGE_LABEL" -a "$APP_NAME"
 
+          # Keep cold-standby machines stopped after updating their image
           if [ "$MACHINE_STATE" = "stopped" ]; then
             echo "Machine $MACHINE_ID is currently stopped; passing --skip-start --restart no to keep it stopped."
             flyctl machine update "$MACHINE_ID" --image "$IMAGE" --skip-start --restart no -a "$APP_NAME" --yes
